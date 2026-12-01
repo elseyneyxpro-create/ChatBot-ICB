@@ -10,9 +10,8 @@ class Settings(BaseSettings):
     # Ej: postgresql://icb_user:clave@postgres:5432/icb_chatbot
     DATABASE_URL: str
 
-    # MongoDB (reemplaza a Firestore)
-    MONGO_URL: str = "mongodb://localhost:27017"
-    MONGO_DB: str = "icb_chatbot"
+    # Firestore (demo en GCP): ruta al JSON de la cuenta de servicio de Firebase
+    FIREBASE_CREDENTIALS_PATH: str = ""
 
     INTERNAL_SECRET: str = ""
 

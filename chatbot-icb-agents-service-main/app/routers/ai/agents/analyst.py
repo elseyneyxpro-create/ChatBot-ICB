@@ -5,8 +5,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from app.core.config import settings
-from pymongo.errors import DuplicateKeyError
-from app.core.mongo import db, new_id
+from app.core.fsdb import db, new_id
 from app.routers.ai.prompts import (
     BLOCK_SUMMARY_SYSTEM, BLOCK_SUMMARY_HUMAN,
     SUPER_SUMMARY_SYSTEM, SUPER_SUMMARY_HUMAN,
@@ -22,15 +21,8 @@ BLOCK_SIZE = 20
 SUPER_BLOCK_SIZE = 5
 
 def _upsert_nivel(nivel_filter: dict, update: dict) -> None:
-    """
-    Upsert en nivel_usuario. Si llegan dos resultados del mismo tema casi al mismo tiempo,
-    ambos pueden intentar crear el documento y uno choca con el índice único (uid, tema):
-    en ese caso se reintenta, y la segunda vez ya es un update normal.
-    """
-    try:
-        db["nivel_usuario"].update_one(nivel_filter, update, upsert=True)
-    except DuplicateKeyError:
-        db["nivel_usuario"].update_one(nivel_filter, update, upsert=True)
+    """Upsert en nivel_usuario (Perfil_usuario/{uid}/nivel_usuario/{tema}); va en una transacción de Firestore."""
+    db["nivel_usuario"].update_one(nivel_filter, update, upsert=True)
 
 
 # ── Cadenas de resumen ────────────────────────────────────────────────────────

@@ -20,7 +20,7 @@ from app.routers.ai.agents.analyst import (
 )
 from app.routers.ai.models import Ask, EvaluateConcepto, EvaluateVof, EvaluateError, SaveExerciseResult
 from app.core.postgres import fetch_all
-from app.core.mongo import db
+from app.core.fsdb import db
 
 logger = logging.getLogger("icb.ai")
 
