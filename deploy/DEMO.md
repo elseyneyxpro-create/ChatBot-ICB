@@ -111,6 +111,16 @@ Guarda. El cambio puede tardar unos minutos.
      FIREBASE_CREDENTIALS_PATH=~/axiomante-demo/deploy/demo/firebase.json NODE_PATH=~/axiomante-demo/chatbot-icb-backend-main/node_modules node ~/axiomante-demo/deploy/demo/verificar_firestore.js
      ```
 
+   **Respaldo de Firestore** (ahora, antes de que nadie entre a la demo: la versión nueva escribe en las
+   mismas colecciones que la antigua y reescribe cada documento completo al actualizarlo):
+   ```bash
+   docker compose -f docker-compose.demo.yml --env-file .env.demo exec -T -e NODE_PATH=/app/node_modules \
+     backend node /demo/respaldar_firestore.js > ~/firestore_antes_demo.json
+   ```
+   Debe terminar con `OK respaldo: N documentos` y el archivo debe pesar más de 0 bytes. Bájalo a tu PC con `scp`.
+   (Con pm2, corre el mismo script con `node` como en `verificar_firestore.js`. Si el proyecto de Firebase
+   tiene facturación activa, también sirve `gcloud firestore export gs://BUCKET/antes-demo`.)
+
    **Debe pasar:**
    - `verificar_firestore.js` imprime `OK Firestore (N temas)`.
    - `curl -sI localhost:3100/auth/google` responde `302` y el `Location` trae
@@ -163,4 +173,7 @@ Si algo falla: `docker compose -f docker-compose.demo.yml logs --tail=100 backen
 2. Netlify: Deploys → elige el deploy anterior → **Publish deploy**.
 3. Supabase: lo agregado no afecta a la versión antigua. Si hiciera falta volver atrás del todo,
    `pg_restore` del respaldo del paso 1.2.
-4. Firestore: la versión nueva solo agregó colecciones `niv_*` y escribió en las existentes con el mismo formato.
+4. Firestore: la versión nueva agregó colecciones `niv_*` y, en las existentes (`Chat_nr`, `Hilo_chat`,
+   `Contexto_chat`, `Perfil_usuario` y sus `nivel_usuario`), reescribe cada documento completo al actualizarlo,
+   con los mismos campos. Si algo se ve mal en la versión antigua, el respaldo `firestore_antes_demo.json`
+   del paso 3.4 tiene cada documento con su camino.

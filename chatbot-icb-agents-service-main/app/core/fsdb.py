@@ -234,6 +234,8 @@ class FsCollection:
             path = f"{self.nombre}/{filtro['_id']}"
             data = d.get(path)
             return [(path, data)] if data is not None else []
+        if "_id" in filtro:  # _id presente pero vacío: no coincide con nada (no recorrer la colección)
+            return []
         eq = {k: v for k, v in filtro.items() if k != "_id" and "." not in k and not isinstance(v, dict)}
         return d.list(self.nombre, eq)
 

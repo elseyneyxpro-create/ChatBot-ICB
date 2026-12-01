@@ -66,6 +66,8 @@ export class FsCollection<T = Doc> {
       const datos = await d.getMany(paths);
       return paths.flatMap((path, i) => (datos[i] ? [{ path, data: datos[i]! }] : []));
     }
+    // Un _id presente pero vacío (undefined/null) no coincide con nada: no recorrer la colección entera.
+    if ('_id' in filtro) return [];
     return d.list(this.nombre, igualdades(filtro));
   }
 

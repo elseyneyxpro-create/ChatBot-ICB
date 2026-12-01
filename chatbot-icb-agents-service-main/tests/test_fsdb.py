@@ -93,3 +93,13 @@ def test_timestamp_de_firestore_sale_como_datetime():
         def to_datetime(self): return self.d
     d = datetime(2026, 1, 2)
     assert fsdb.desde_store({"a": Ts(d), "b": [Ts(d)]}) == {"a": d, "b": [d]}
+
+
+def test_id_vacio_no_recorre_la_coleccion(mem):
+    db["Hilo_chat"].insert_one({"_id": "h1", "id_chat_nr": "c1"})
+    llamadas = []
+    original = mem.list
+    mem.list = lambda *a: llamadas.append(a) or original(*a)
+    assert db["Hilo_chat"].find_one({"_id": None}) is None
+    assert db["Hilo_chat"].update_one({"_id": None}, {"$set": {"a": 1}}) == 0
+    assert llamadas == []

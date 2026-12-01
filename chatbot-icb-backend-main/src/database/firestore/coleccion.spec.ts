@@ -144,3 +144,16 @@ describe('FsCollection (forma de Mongo sobre Firestore)', () => {
     });
   });
 });
+
+describe('FsCollection: _id vacío no recorre toda la colección', () => {
+  it('findOne/find/updateOne con _id undefined devuelven nada sin leer la colección', async () => {
+    const d = new MemoryDriver();
+    const c = new FsCollection(d, 'Hilo_chat', () => 'x');
+    await c.insertOne({ _id: 'h1', id_chat_nr: 'c1' });
+    const list = jest.spyOn(d, 'list');
+    expect(await c.findOne({ _id: undefined })).toBeNull();
+    expect(await c.find({ _id: undefined, id_chat_nr: 'c1' }).toArray()).toEqual([]);
+    expect((await c.updateOne({ _id: undefined }, { $set: { a: 1 } })).matchedCount).toBe(0);
+    expect(list).not.toHaveBeenCalled();
+  });
+});
