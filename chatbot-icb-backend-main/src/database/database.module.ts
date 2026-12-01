@@ -1,10 +1,10 @@
 import { Global, Module } from '@nestjs/common';
 import { PostgresService } from './postgres.service';
-import { MongoService } from './mongo.service';
+import { FirestoreService } from './firestore.service';
 
 @Global()
 @Module({
-  providers: [PostgresService, MongoService],
-  exports: [PostgresService, MongoService],
+  providers: [PostgresService, FirestoreService],
+  exports: [PostgresService, FirestoreService],
 })
 export class DatabaseModule {}

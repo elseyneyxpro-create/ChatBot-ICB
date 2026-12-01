@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { MongoService } from '../../database/mongo.service';
+import { FirestoreService } from '../../database/firestore.service';
 
 export interface LeaderboardEntry {
   uid: string;
@@ -21,12 +21,12 @@ const pct = (a: number, total: number) => (total > 0 ? Math.round((a / total) * 
  */
 @Injectable()
 export class ProfileService {
-  constructor(private readonly mongo: MongoService) {}
+  constructor(private readonly fs: FirestoreService) {}
 
-  private get niveles() { return this.mongo.col('nivel_usuario'); }
+  private get niveles() { return this.fs.col('nivel_usuario'); }
 
   async getStats(uid: string) {
-    const perfil = await this.mongo.col('Perfil_usuario').findOne({ _id: uid });
+    const perfil = await this.fs.col('Perfil_usuario').findOne({ _id: uid });
     const docs = await this.niveles.find({ uid }).toArray();
 
     let total_aciertos = 0;
@@ -67,7 +67,7 @@ export class ProfileService {
     }
 
     const uids = [...map.keys()];
-    const perfiles = await this.mongo.col('Perfil_usuario')
+    const perfiles = await this.fs.col('Perfil_usuario')
       .find({ _id: { $in: uids } }, { projection: { profile: 1 } })
       .toArray();
     const perfilPorUid = new Map(perfiles.map((p: any) => [p._id, p.profile ?? {}]));

@@ -3,7 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { PostgresService } from '../database/postgres.service';
-import { MongoService } from '../database/mongo.service';
+import { FirestoreService } from '../database/firestore.service';
 import { getAllowedDomain } from './allowed-domain';
 import type { JwtPayload } from './jwt.strategy';
 
@@ -22,7 +22,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly cfg: ConfigService,
     private readonly pg: PostgresService,
-    private readonly mongo: MongoService,
+    private readonly fs: FirestoreService,
   ) {
     this.allowedDomain = getAllowedDomain(this.cfg);
   }
@@ -72,7 +72,7 @@ export class AuthService {
     );
 
     // Nombre y foto para el leaderboard (antes lo escribía el frontend en Firestore)
-    await this.mongo.col('Perfil_usuario').updateOne(
+    await this.fs.col('Perfil_usuario').updateOne(
       { _id: uid },
       {
         $set: {

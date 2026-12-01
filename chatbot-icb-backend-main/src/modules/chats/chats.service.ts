@@ -1,17 +1,17 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { MongoService } from '../../database/mongo.service';
+import { FirestoreService } from '../../database/firestore.service';
 
 /**
- * Chats e hilos en MongoDB (antes los leía/escribía el frontend directo en Firestore).
+ * Chats e hilos en Firestore (vía FirestoreService, con forma de MongoDB).
  * Se mantienen los mismos nombres de colección y campos para que el servicio Python
  * y los datos migrados sigan funcionando igual.
  */
 @Injectable()
 export class ChatsService {
-  constructor(private readonly mongo: MongoService) {}
+  constructor(private readonly fs: FirestoreService) {}
 
-  private get chats() { return this.mongo.col('Chat_nr'); }
-  private get hilos() { return this.mongo.col('Hilo_chat'); }
+  private get chats() { return this.fs.col('Chat_nr'); }
+  private get hilos() { return this.fs.col('Hilo_chat'); }
 
   /** Lanza 404/403 si el chat no existe o no es del usuario. Devuelve el documento. */
   async assertOwner(chatId: string, uid: string) {
@@ -32,7 +32,7 @@ export class ChatsService {
 
   async create(uid: string, nombre: string) {
     const doc = {
-      _id: this.mongo.newId(),
+      _id: this.fs.newId(),
       uid,
       nombre,
       id_head: '',
@@ -53,7 +53,7 @@ export class ChatsService {
   async remove(chatId: string, uid: string) {
     await this.assertOwner(chatId, uid);
     await this.hilos.deleteMany({ id_chat_nr: chatId });
-    await this.mongo.col('Contexto_chat').deleteOne({ _id: chatId });
+    await this.fs.col('Contexto_chat').deleteOne({ _id: chatId });
     await this.chats.deleteOne({ _id: chatId });
     return { ok: true };
   }
@@ -71,7 +71,7 @@ export class ChatsService {
   ) {
     const chat = await this.assertOwner(chatId, uid);
     const newCount = (chat['total_hilos'] ?? 0) + 1;
-    const hiloId = this.mongo.newId();
+    const hiloId = this.fs.newId();
 
     await this.hilos.insertOne({
       _id: hiloId,

@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PostgresService } from '../../database/postgres.service';
-import { MongoService } from '../../database/mongo.service';
+import { FirestoreService } from '../../database/firestore.service';
 import { AiService } from '../ai/ai.service';
 import { NivelacionService } from './nivelacion.service';
 import { CrearSesionDto } from './tutor.dto';
@@ -101,7 +101,7 @@ export class TutorService {
 
   constructor(
     private readonly pg: PostgresService,
-    private readonly mongo: MongoService,
+    private readonly fs: FirestoreService,
     private readonly ai: AiService,
     private readonly niv: NivelacionService,
     cfg: ConfigService,
@@ -111,9 +111,9 @@ export class TutorService {
     this.topeConversacion = Number(cfg.get('TUTOR_TOPE_CONVERSACION') ?? 12);
   }
 
-  private get sesiones() { return this.mongo.col<Sesion>('niv_tutor'); }
-  private get uso() { return this.mongo.col<{ n: number }>('niv_tutor_uso'); }
-  private get retros() { return this.mongo.col('niv_retro'); }
+  private get sesiones() { return this.fs.col<Sesion>('niv_tutor'); }
+  private get uso() { return this.fs.col<{ n: number }>('niv_tutor_uso'); }
+  private get retros() { return this.fs.col('niv_retro'); }
 
   // ── Límite diario ─────────────────────────────────────────────────────────
 
@@ -252,7 +252,7 @@ export class TutorService {
   }
 
   private msg(rol: Rol, texto: string, extra: Partial<MensajeSesion> = {}): MensajeSesion {
-    return { id: this.mongo.newId(), rol, texto, at: new Date(), ...extra };
+    return { id: this.fs.newId(), rol, texto, at: new Date(), ...extra };
   }
 
   private msgTutor(t: TurnoTutor, extra: Partial<MensajeSesion> = {}): MensajeSesion {
@@ -386,7 +386,7 @@ export class TutorService {
 
     await this.verificarLimite(u.uid);
     const s: Sesion = {
-      _id: this.mongo.newId(), uid: u.uid, nodo_id: nodoId, mundo_id: mundoId!,
+      _id: this.fs.newId(), uid: u.uid, nodo_id: nodoId, mundo_id: mundoId!,
       modo: 'revision', intento_ids: ids, clave,
       mensajes: [], ejercicios: [], created_at: new Date(), updated_at: new Date(),
     };

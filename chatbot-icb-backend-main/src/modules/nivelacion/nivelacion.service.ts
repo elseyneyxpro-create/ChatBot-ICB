@@ -2,7 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException,
 } from '@nestjs/common';
 import { PostgresService } from '../../database/postgres.service';
-import { MongoService } from '../../database/mongo.service';
+import { FirestoreService } from '../../database/firestore.service';
 import { AiService } from '../ai/ai.service';
 import { AccesoService } from './acceso.service';
 import { NIVELES, Nivel } from './nivelacion.dto';
@@ -90,7 +90,7 @@ export class NivelacionService {
 
   constructor(
     private readonly pg: PostgresService,
-    private readonly mongo: MongoService,
+    private readonly fs: FirestoreService,
     private readonly ai: AiService,
     private readonly acceso: AccesoService,
   ) {}
@@ -127,7 +127,7 @@ export class NivelacionService {
 
   // ── Modo dev (equipo, para demos) ────────────────────────────────────────
   // Se guarda en Mongo (niv_dev) por cuenta; solo lo puede cambiar el rol dev (DevGuard).
-  private get dev() { return this.mongo.col('niv_dev'); }
+  private get dev() { return this.fs.col('niv_dev'); }
 
   async devDesbloqueo(uid: string): Promise<boolean> {
     return (await this.dev.findOne({ _id: uid as any }))?.desbloquear === true;
@@ -296,7 +296,7 @@ export class NivelacionService {
   // REINTENTOS_POR_PREGUNTA veces; si la falla otra vez queda "no lograda". El puntaje (y por lo tanto
   // aprobar la fase) se calcula SOLO con el primer intento de cada pregunta: los reintentos son práctica.
 
-  private get fases() { return this.mongo.col<SesionFase>('niv_fase_sesion'); }
+  private get fases() { return this.fs.col<SesionFase>('niv_fase_sesion'); }
 
   private async preguntasPorId(ids: number[]): Promise<Map<number, PreguntaBanco>> {
     const filas = await this.pg.query<PreguntaBanco>(
@@ -353,7 +353,7 @@ export class NivelacionService {
     // Limpieza de pasadas viejas de este alumno (abandonadas hace más de una semana)
     await this.fases.deleteMany({ uid: u.uid, updated_at: { $lt: new Date(Date.now() - 7 * 24 * 3600 * 1000) } });
     const s: SesionFase = {
-      _id: this.mongo.newId(), uid: u.uid, nodo_id: nodoId, mundo_id: nodo.mundo_id, repaso,
+      _id: this.fs.newId(), uid: u.uid, nodo_id: nodoId, mundo_id: nodo.mundo_id, repaso,
       fase: Math.min(nodo.fases + 1, REGLAS.FASES_POR_NODO),
       preguntas: elegidas.map((p) => ({
         id: p.id, alternativas: [...p.alternativas], intentos: 0, primer_correcto: null,
@@ -527,7 +527,7 @@ export class NivelacionService {
 
   // ── Ejercicios generados por IA (los propone el tutor; antes "modo Entrenar") ──
 
-  private get generadas() { return this.mongo.col('niv_generadas'); }
+  private get generadas() { return this.fs.col('niv_generadas'); }
 
   async generarPregunta(u: Usuario, nodoId: number) {
     const nivel = await this.nivelRequerido(u);
@@ -545,7 +545,7 @@ export class NivelacionService {
     // NO entra al banco de preguntas de los profesores.
     // Limpieza por si el índice TTL no existe: borra las que tengan más de 2 horas.
     await this.generadas.deleteMany({ created_at: { $lt: new Date(Date.now() - 2 * 3600 * 1000) } });
-    const id = this.mongo.newId();
+    const id = this.fs.newId();
     await this.generadas.insertOne({
       _id: id, uid: u.uid, nodo_id: nodoId, mundo_id: nodo.mundo_id, dificultad: nivel,
       enunciado: p.enunciado, alternativas: p.alternativas, correcta: p.correcta,
