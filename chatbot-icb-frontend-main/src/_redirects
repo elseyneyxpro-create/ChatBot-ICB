@@ -1,3 +1,2 @@
-/api/* http://34.51.53.197:3000/:splat  200
-/agents/* http://34.51.53.197:8009/:splat  200
-/* /index.html 200
+/api/*  http://34.51.53.197:3000/:splat  200
+/*      /index.html                     200

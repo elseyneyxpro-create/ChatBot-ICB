@@ -1,0 +1,52 @@
+# Demo en la máquina de GCP: solo backend y agentes.
+# Las bases son externas: PostgreSQL en Supabase y Firestore (proyecto chat-icb).
+# Netlify sirve el frontend y reenvía /api/* a este backend (puerto 3000).
+#
+# Uso (desde deploy/):
+#   docker compose -f docker-compose.demo.yml --env-file .env.demo up -d --build
+# Prueba en otro puerto antes de reemplazar la versión antigua:
+#   BACKEND_PORT=3100 docker compose -f docker-compose.demo.yml --env-file .env.demo up -d --build
+#
+# deploy/demo/firebase.json = JSON de la cuenta de servicio de Firebase (NO se sube al repo).
+name: axiomante-demo
+
+services:
+  agents:
+    build: ../chatbot-icb-agents-service-main
+    restart: unless-stopped
+    # Sin "ports": solo el backend le habla, por la red interna de Docker.
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      DATABASE_URL: ${DATABASE_URL_AGENTS}
+      FIREBASE_CREDENTIALS_PATH: /demo/firebase.json
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+    volumes:
+      - ./demo:/demo:ro
+
+  backend:
+    build: ../chatbot-icb-backend-main
+    restart: unless-stopped
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL_BACKEND}
+      FIREBASE_CREDENTIALS_PATH: /demo/firebase.json
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES: ${JWT_EXPIRES:-7d}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_CALLBACK_URL: ${NETLIFY_URL}/api/auth/google/callback
+      FRONTEND_URL: ${NETLIFY_URL}
+      CORS_ORIGINS: ${NETLIFY_URL}
+      ALLOWED_DOMAIN: ${ALLOWED_DOMAIN:-mail.udp.cl}
+      PYTHON_BASE_URL: http://agents:8000
+      PYTHON_INTERNAL_SECRET: ${INTERNAL_SECRET}
+      PYTHON_TIMEOUT_MS: ${PYTHON_TIMEOUT_MS:-90000}
+      PYTHON_MAX_RETRIES: 0
+    volumes:
+      - ./demo:/demo:ro
+    depends_on:
+      - agents

@@ -13,3 +13,7 @@ _credenciales/
 # Certificados y claves (no subir)
 deploy/nginx/certs/
 deploy/nginx/letsencrypt/
+
+# Demo en GCP (credenciales y variables)
+deploy/.env.demo
+deploy/demo/*.json
