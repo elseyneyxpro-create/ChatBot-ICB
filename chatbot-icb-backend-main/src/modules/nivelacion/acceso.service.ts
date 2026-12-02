@@ -4,8 +4,10 @@ import { PostgresService } from '../../database/postgres.service';
 /**
  * Valores de whitelist_alumnos.codigo_asignatura que identifican al equipo.
  * Los alumnos llevan ahí su sección (ej. CBM1101_VC03). Se comparan sin mayúsculas/minúsculas.
- *   - staff → profesores: panel docente y chat, SIN nivelación
- *   - crack → equipo de desarrollo: todo, más el selector de vista para demos
+ * Demo pública (rama demo-gcp):
+ *   - alumno → solo el chatbot (la nivelación está cerrada)
+ *   - staff  → profesores: panel docente, chat y nivelación
+ *   - crack  → equipo de desarrollo: todo, más el selector de vista para demos
  */
 export const CODIGOS_PROFESOR = ['staff'];
 export const CODIGOS_DEV = ['crack'];
@@ -15,23 +17,19 @@ export const CODIGOS_STAFF = [...CODIGOS_PROFESOR, ...CODIGOS_DEV];
 export type Rol = 'dev' | 'staff' | 'alumno';
 
 /**
- * Decide si un alumno puede usar el chatbot o solo la nivelación.
- * Fuente: columna whitelist_alumnos.chatbot_habilitado
- *   - alumnos antiguos → true
- *   - alumnos nuevos   → false hasta completar la nivelación (o que lo cambien a mano en la BD)
+ * Demo pública: cualquiera que esté activo en la whitelist usa el chatbot
+ * (ya no se mira whitelist_alumnos.chatbot_habilitado).
  */
 @Injectable()
 export class AccesoService {
   constructor(private readonly pg: PostgresService) {}
 
-  /** Profesores y equipo siempre tienen el chat; los alumnos, según la columna chatbot_habilitado. */
+  /** Chat habilitado = existe una fila activa en la whitelist con ese correo. */
   async chatbotHabilitado(correo: string | undefined | null): Promise<boolean> {
     if (!correo) return false;
     const row = await this.pg.queryOne<{ habilitado: boolean }>(
-      `SELECT bool_or(chatbot_habilitado OR lower(trim(coalesce(codigo_asignatura, ''))) = ANY($2)) AS habilitado
-         FROM whitelist_alumnos
-        WHERE lower(email) = $1 AND activo = true`,
-      [correo.toLowerCase(), CODIGOS_STAFF],
+      `SELECT EXISTS (SELECT 1 FROM whitelist_alumnos WHERE lower(email) = $1 AND activo = true) AS habilitado`,
+      [correo.toLowerCase()],
     );
     return row?.habilitado === true;
   }

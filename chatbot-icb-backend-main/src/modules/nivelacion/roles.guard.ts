@@ -2,19 +2,19 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@
 import { AccesoService } from './acceso.service';
 
 /**
- * La nivelación (y su tutor) es para alumnos. Los profesores (staff) usan el panel docente y el chat.
- * El equipo de desarrollo (dev) sí entra, para probar. Va DESPUÉS de AuthGuard('jwt').
+ * Demo pública: la nivelación (y su tutor) solo la usan profesores (staff) y el equipo (dev).
+ * Los alumnos tienen solo el chatbot. Va DESPUÉS de AuthGuard('jwt').
  */
 @Injectable()
-export class SoloAlumnosGuard implements CanActivate {
+export class NivelacionEquipoGuard implements CanActivate {
   constructor(private readonly acceso: AccesoService) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest();
-    if ((await this.acceso.rol(req.user?.email)) !== 'staff') return true;
+    if ((await this.acceso.rol(req.user?.email)) !== 'alumno') return true;
     throw new ForbiddenException({
-      code: 'SOLO_ALUMNOS',
-      message: 'La nivelación es para alumnos. Como profesor tienes el panel docente y el chat.',
+      code: 'NIVELACION_CERRADA',
+      message: 'La nivelación no está disponible por ahora.',
     });
   }
 }

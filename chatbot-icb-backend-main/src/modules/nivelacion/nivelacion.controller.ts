@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Put, Req, U
 import { AuthGuard } from '@nestjs/passport';
 import { NivelacionService } from './nivelacion.service';
 import { ModoDevDto, RespuestaFaseDto, RespuestasDto } from './nivelacion.dto';
-import { DevGuard, SoloAlumnosGuard } from './roles.guard';
+import { DevGuard, NivelacionEquipoGuard } from './roles.guard';
 
 const usuario = (req: any) => ({ uid: req.user.sub as string, email: req.user.email as string });
 
@@ -11,7 +11,7 @@ const usuario = (req: any) => ({ uid: req.user.sub as string, email: req.user.em
  * Los profesores (staff) no entran: tienen el panel docente y el chat.
  */
 @Controller({ path: 'nivelacion', version: '1' })
-@UseGuards(AuthGuard('jwt'), SoloAlumnosGuard)
+@UseGuards(AuthGuard('jwt'), NivelacionEquipoGuard)
 export class NivelacionController {
   constructor(private readonly niv: NivelacionService) {}
 
