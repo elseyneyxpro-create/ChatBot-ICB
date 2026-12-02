@@ -1,6 +1,7 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { AuthService } from './auth.service';
+import { rutaSinChatbot } from './acceso-rutas';
 
 export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
@@ -10,14 +11,14 @@ export const authGuard: CanActivateFn = async () => {
   return user ? true : router.parseUrl('/login');
 };
 
-/** Chatbot normal: si el alumno aún no lo tiene habilitado, lo manda a la nivelación. */
+/** Chatbot normal: quien no lo tiene habilitado va a la nivelación (staff/crack) o al login con aviso. */
 export const chatbotGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
 
   const user = await auth.ensureSession();
   if (!user) return router.parseUrl('/login');
-  return user.chatbotHabilitado || auth.esProfesor() ? true : router.parseUrl('/nivelacion');
+  return user.chatbotHabilitado || auth.esProfesor() ? true : router.parseUrl(rutaSinChatbot(auth.puedeNivelacion()));
 };
 
 /** Nivelación (demo): solo staff y crack. Los alumnos vuelven al chatbot. */
