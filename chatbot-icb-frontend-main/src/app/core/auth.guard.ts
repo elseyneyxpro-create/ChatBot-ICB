@@ -20,14 +20,14 @@ export const chatbotGuard: CanActivateFn = async () => {
   return user.chatbotHabilitado || auth.esProfesor() ? true : router.parseUrl('/nivelacion');
 };
 
-/** Nivelación: solo alumnos (y dev viendo como alumno). Los profesores van a su panel. */
+/** Nivelación (demo): solo staff y crack. Los alumnos vuelven al chatbot. */
 export const nivelacionGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
 
   const user = await auth.ensureSession();
   if (!user) return router.parseUrl('/login');
-  return auth.esProfesor() ? router.parseUrl('/profesor') : true;
+  return auth.puedeNivelacion() ? true : router.parseUrl('/app');
 };
 
 /** Panel docente: profesores (staff) y dev viendo como profesor. El backend vuelve a validarlo. */

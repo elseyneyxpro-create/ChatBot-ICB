@@ -42,6 +42,7 @@ export class ShellComponent implements AfterViewInit {
   currentUser = this.auth.currentUser;
   /** Profesores y equipo: acceso al panel docente */
   esStaff = this.auth.esProfesor;
+  puedeNivelacion = this.auth.puedeNivelacion;
 
   isMobile = signal(window.innerWidth <= 960);
   sidenavMode = computed<'side' | 'over'>(() => this.isMobile() ? 'over' : 'side');

@@ -87,7 +87,7 @@ import { ThemeService } from '../../core/theme.service';
           <span class="ir" *ngIf="!chatHabilitado()"><mat-icon>lock</mat-icon> Se habilita al completar la nivelación</span>
         </button>
 
-        <button class="tarjeta niv" *ngIf="!esStaff()" (click)="ir('/nivelacion')">
+        <button class="tarjeta niv" *ngIf="puedeNivelacion()" (click)="ir('/nivelacion')">
           <span class="icono"><mat-icon>route</mat-icon></span>
           <h2>Nivelación</h2>
           <p class="desc">Recorre los mundos de pre-cálculo, supera los tests y entrena con preguntas generadas por IA.</p>
@@ -113,6 +113,7 @@ export class SelectorModuloComponent {
 
   chatHabilitado = computed(() => this.auth.currentUser()?.chatbotHabilitado ?? false);
   esStaff = this.auth.esProfesor;
+  puedeNivelacion = this.auth.puedeNivelacion;
   nombre = computed(() => (this.auth.currentUser()?.displayName ?? '').split(' ')[0]);
 
   ir(url: string) {

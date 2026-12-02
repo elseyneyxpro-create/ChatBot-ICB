@@ -53,9 +53,9 @@
           </span>
         </a>
 
-        <!-- Nivelación (develop: environment.dev.selectorModulos). Los profesores no la ven. -->
+        <!-- Nivelación (develop: environment.dev.selectorModulos). Demo: solo staff y crack. -->
         <a
-          *ngIf="devSelector && !esStaff()"
+          *ngIf="devSelector && puedeNivelacion()"
           class="nav-item"
           routerLink="/nivelacion"
           [matTooltip]="sidebarCollapsed ? 'Nivelación' : ''"

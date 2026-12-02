@@ -387,7 +387,9 @@ export class AuthCallbackComponent implements OnInit {
       // (el guard decide chatbot o nivelación).
       // El staff (profesores) entra directo a su panel.
       const inicio = this.authService.esProfesor() ? '/profesor' : '/app';
-      this.router.navigateByUrl(environment.dev?.selectorModulos && this.primeraVezHoy() ? '/inicio' : inicio);
+      // Demo: los alumnos no tienen nivelación, así que no ven el selector y van directo al chatbot.
+      const selector = environment.dev?.selectorModulos && this.authService.puedeNivelacion() && this.primeraVezHoy();
+      this.router.navigateByUrl(selector ? '/inicio' : inicio);
     } else {
       console.error('[AuthCallback] error:', authResult.reason);
       const status = (authResult.reason as any)?.status;

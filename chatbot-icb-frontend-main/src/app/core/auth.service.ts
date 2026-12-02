@@ -63,6 +63,8 @@ export class AuthService {
   /** Profesor (o dev viendo como profesor): panel docente + chat, sin nivelación. */
   public esProfesor = computed(() => this.rolEfectivo() === 'staff');
   public esDev = computed(() => this._currentUser()?.rol === 'dev');
+  /** Demo: la nivelación es solo para staff y crack (rol real; un dev que "ve como alumno" igual entra). */
+  public puedeNivelacion = computed(() => (this._currentUser()?.rol ?? 'alumno') !== 'alumno');
 
   cambiarVista(v: Vista) {
     this._vista.set(v);
