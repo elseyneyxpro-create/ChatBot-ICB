@@ -100,16 +100,17 @@ Guarda. El cambio puede tardar unos minutos.
      curl -sI localhost:3100/auth/google | head -5
      docker compose -f docker-compose.demo.yml logs --tail=50 backend agents
      ```
-   - Si hay **menos de 3 GB**, sin Docker con pm2 (Node 22 y Python 3.11+):
+   - Si hay **menos de 3 GB**, sin Docker con pm2 (Node 20+ y Python 3.11+). Desde la raíz del repo:
      ```bash
-     cd ~/axiomante-demo/chatbot-icb-backend-main && npm ci && npm run build && npm prune --omit=dev
-     cd ../chatbot-icb-agents-service-main && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-     # Variables: exporta las de deploy/.env.demo con los nombres que espera cada servicio
-     # (DATABASE_URL, FIREBASE_CREDENTIALS_PATH=~/axiomante-demo/deploy/demo/firebase.json, etc.)
-     pm2 start "../chatbot-icb-agents-service-main/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000" --name axi-agents --cwd ~/axiomante-demo/chatbot-icb-agents-service-main
-     PORT=3100 PYTHON_BASE_URL=http://127.0.0.1:8000 pm2 start dist/main.js --name axi-backend --cwd ~/axiomante-demo/chatbot-icb-backend-main
-     FIREBASE_CREDENTIALS_PATH=~/axiomante-demo/deploy/demo/firebase.json NODE_PATH=~/axiomante-demo/chatbot-icb-backend-main/node_modules node ~/axiomante-demo/deploy/demo/verificar_firestore.js
+     cd chatbot-icb-backend-main && npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev && npm cache clean --force && cd ..
+     cd chatbot-icb-agents-service-main && python3 -m venv .venv && .venv/bin/pip install --no-cache-dir -r requirements.txt && cd ..
+     BACKEND_PORT=3100 pm2 start deploy/demo/ecosystem.config.js
+     FIREBASE_CREDENTIALS_PATH=deploy/demo/firebase.json NODE_PATH=chatbot-icb-backend-main/node_modules node deploy/demo/verificar_firestore.js
+     curl -sI localhost:3100/auth/google | head -5
+     pm2 logs axi-backend --lines 50 --nostream; pm2 logs axi-agents --lines 50 --nostream
      ```
+     `deploy/demo/ecosystem.config.js` toma las variables de `deploy/.env.demo` (avisa si falta alguna) y deja
+     los agentes solo en `127.0.0.1:8010`.
 
    **Respaldo de Firestore** (ahora, antes de que nadie entre a la demo: la versión nueva escribe en las
    mismas colecciones que la antigua y reescribe cada documento completo al actualizarlo):
@@ -117,9 +118,10 @@ Guarda. El cambio puede tardar unos minutos.
    docker compose -f docker-compose.demo.yml --env-file .env.demo exec -T -e NODE_PATH=/app/node_modules \
      backend node /demo/respaldar_firestore.js > ~/firestore_antes_demo.json
    ```
+   Con pm2, desde la raíz del repo:
+   `FIREBASE_CREDENTIALS_PATH=deploy/demo/firebase.json NODE_PATH=chatbot-icb-backend-main/node_modules node deploy/demo/respaldar_firestore.js > ~/firestore_antes_demo.json`
    Debe terminar con `OK respaldo: N documentos` y el archivo debe pesar más de 0 bytes. Bájalo a tu PC con `scp`.
-   (Con pm2, corre el mismo script con `node` como en `verificar_firestore.js`. Si el proyecto de Firebase
-   tiene facturación activa, también sirve `gcloud firestore export gs://BUCKET/antes-demo`.)
+   (Si el proyecto de Firebase tiene facturación activa, también sirve `gcloud firestore export gs://BUCKET/antes-demo`.)
 
    **Debe pasar:**
    - `verificar_firestore.js` imprime `OK Firestore (N temas)`.
@@ -138,7 +140,9 @@ Guarda. El cambio puede tardar unos minutos.
    curl -sI localhost:3000/auth/google | head -1                               # 302
    docker image prune -f && docker builder prune -f                            # libera disco
    ```
-   (Con pm2: `pm2 delete axi-backend` y vuelve a crearlo con `PORT=3000`; luego `pm2 save`.)
+   Con pm2: `pm2 stop icb-backend icb-agents` (la antigua), `pm2 delete axi-backend axi-agents` y
+   `pm2 start deploy/demo/ecosystem.config.js` (sin `BACKEND_PORT`, queda en el 3000); luego `pm2 save`.
+   Vuelta atrás: `pm2 stop axi-backend axi-agents && pm2 start icb-backend icb-agents && pm2 save`.
 
 ## 4. Netlify
 
