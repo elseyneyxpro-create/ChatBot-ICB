@@ -92,15 +92,18 @@ export class FsCollection<T = Doc> {
 
   async insertOne(doc: Doc): Promise<{ insertedId: string }> {
     const completo = { ...doc, _id: doc._id ?? this.nuevoId() };
-    const path = this.camino(completo);
-    await this.d.tx(async (t) => {
-      if (await t.get(path)) throw new Error(`E11000 duplicate key: ${path}`);
-      await t.set(path, this.datosAGuardar(completo));
-    });
+    await this.d.create(this.camino(completo), this.datosAGuardar(completo));
     return { insertedId: completo._id };
   }
 
   async updateOne(filtro: Doc, upd: Doc, opciones: { upsert?: boolean } = {}): Promise<{ matchedCount: number; upsertedCount: number }> {
+    // Ruta directa (un viaje, sin transacción): solo por _id, solo $set/$inc y sin upsert.
+    const ops = Object.keys(upd);
+    if (!this.esNivel && !opciones.upsert && typeof filtro._id === 'string' && Object.keys(filtro).length === 1
+        && ops.length > 0 && ops.every((o) => o === '$set' || o === '$inc')) {
+      const ok = await this.d.patch(`${this.nombre}/${filtro._id}`, limpiar(upd.$set ?? {}), upd.$inc ?? {});
+      return { matchedCount: ok ? 1 : 0, upsertedCount: 0 };
+    }
     return this.d.tx(async (t) => {
       const [hallado] = await this.buscar(filtro, t);
       if (hallado) {

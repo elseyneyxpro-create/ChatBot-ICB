@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import type { Firestore, Query, Transaction } from 'firebase-admin/firestore';
 import type { Doc } from './filtros';
 
@@ -7,6 +8,10 @@ export interface Fila { path: string; data: Doc }
 export interface FsDriver {
   get(path: string): Promise<Doc | null>;
   set(path: string, data: Doc): Promise<void>;
+  /** Crea el documento; si ya existe lanza `E11000 duplicate key`. Un solo viaje, sin transacción. */
+  create(path: string, data: Doc): Promise<void>;
+  /** Actualiza campos (`set`) y suma (`inc`) en un documento existente; false si no existe. */
+  patch(path: string, set: Doc, inc: Doc): Promise<boolean>;
   delete(path: string): Promise<void>;
   /** Documentos de una colección; `eq` son igualdades que se aplican en Firestore. */
   list(colPath: string, eq: Doc): Promise<Fila[]>;
@@ -30,6 +35,29 @@ export class AdminDriver implements FsDriver {
     const ref = this.db.doc(path);
     if (this.t) this.t.set(ref, data);
     else await ref.set(data);
+  }
+
+  async create(path: string, data: Doc) {
+    const ref = this.db.doc(path);
+    if (this.t) { this.t.create(ref, data); return; }
+    try {
+      await ref.create(data);
+    } catch (e: any) {
+      if (e?.code === 6) throw new Error(`E11000 duplicate key: ${path}`); // ALREADY_EXISTS
+      throw e;
+    }
+  }
+
+  async patch(path: string, set: Doc, inc: Doc) {
+    const cambios: Doc = { ...set };
+    for (const [k, v] of Object.entries(inc)) cambios[k] = FieldValue.increment(Number(v));
+    try {
+      await this.db.doc(path).update(cambios);
+      return true;
+    } catch (e: any) {
+      if (e?.code === 5) return false; // NOT_FOUND
+      throw e;
+    }
   }
 
   async delete(path: string) {

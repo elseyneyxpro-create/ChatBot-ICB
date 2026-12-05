@@ -1,4 +1,4 @@
-import type { Doc } from './filtros';
+import { aplicarUpdate, Doc } from './filtros';
 import type { Fila, FsDriver } from './driver';
 
 function validar(v: unknown, dentroDeArreglo = false): void {
@@ -21,6 +21,18 @@ export class MemoryDriver implements FsDriver {
   async set(path: string, data: Doc) {
     validar(data);
     this.docs.set(path, structuredClone(data));
+  }
+
+  async create(path: string, data: Doc) {
+    if (this.docs.has(path)) throw new Error(`E11000 duplicate key: ${path}`);
+    await this.set(path, data);
+  }
+
+  async patch(path: string, set: Doc, inc: Doc) {
+    const actual = this.docs.get(path);
+    if (!actual) return false;
+    await this.set(path, aplicarUpdate(actual, { $set: set, $inc: inc }));
+    return true;
   }
 
   async delete(path: string) { this.docs.delete(path); }

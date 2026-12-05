@@ -157,3 +157,42 @@ describe('FsCollection: _id vacío no recorre toda la colección', () => {
     expect(list).not.toHaveBeenCalled();
   });
 });
+
+describe('FsCollection: escrituras sin transacción cuando no hace falta', () => {
+  let d: MemoryDriver;
+  let c: FsCollection;
+  beforeEach(() => { d = new MemoryDriver(); c = new FsCollection(d, 'Chat_nr', () => 'nuevo'); });
+
+  it('insertOne no abre transacción y un duplicado sigue fallando', async () => {
+    const tx = jest.spyOn(d, 'tx');
+    await c.insertOne({ _id: 'a', x: 1 });
+    expect(tx).not.toHaveBeenCalled();
+    await expect(c.insertOne({ _id: 'a', x: 2 })).rejects.toThrow('duplicate');
+    expect((await c.findOne({ _id: 'a' }))!.x).toBe(1);
+  });
+
+  it('updateOne por _id con $set/$inc va directo', async () => {
+    await c.insertOne({ _id: 'a', n: 1 });
+    const tx = jest.spyOn(d, 'tx');
+    const r = await c.updateOne({ _id: 'a' }, { $set: { x: 'y', 'm.k': 2 }, $inc: { n: 2 } });
+    expect(tx).not.toHaveBeenCalled();
+    expect(r.matchedCount).toBe(1);
+    expect(await c.findOne({ _id: 'a' })).toEqual({ _id: 'a', n: 3, x: 'y', m: { k: 2 } });
+  });
+
+  it('updateOne directo sobre un _id que no existe no lo crea', async () => {
+    const r = await c.updateOne({ _id: 'no' }, { $set: { x: 1 } });
+    expect(r.matchedCount).toBe(0);
+    expect(await c.findOne({ _id: 'no' })).toBeNull();
+  });
+
+  it('con version en el filtro, $push, upsert o nivel_usuario sigue usando transacción', async () => {
+    await c.insertOne({ _id: 'a', version: 0, l: [] });
+    const tx = jest.spyOn(d, 'tx');
+    await c.updateOne({ _id: 'a', version: 0 }, { $inc: { version: 1 } });
+    await c.updateOne({ _id: 'a' }, { $push: { l: 1 } });
+    await c.updateOne({ _id: 'b' }, { $set: { x: 1 } }, { upsert: true });
+    await new FsCollection(d, 'nivel_usuario', () => 'z').updateOne({ uid: 'u', tema: 't' }, { $set: { x: 1 } }, { upsert: true });
+    expect(tx).toHaveBeenCalledTimes(4);
+  });
+});
