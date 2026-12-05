@@ -19,15 +19,31 @@ const pct = (a: number, total: number) => (total > 0 ? Math.round((a / total) * 
  * Perfil y leaderboard. Antes el frontend hacía estas consultas con collectionGroup('nivel_usuario')
  * sobre Firestore; ahora nivel_usuario es una colección plana con { uid, tema, ... }.
  */
+/** Cuánto se guarda en memoria el ranking y los temas top. */
+export const PERFIL_TTL_MS = 60_000;
+
 @Injectable()
 export class ProfileService {
   constructor(private readonly fs: FirestoreService) {}
 
+  /** Ranking y temas top guardados PERFIL_TTL_MS (leen todos los temas de todos los alumnos). */
+  private readonly cache = new Map<string, { v: unknown; exp: number }>();
+
+  private async enCache<T>(clave: string, fn: () => Promise<T>): Promise<T> {
+    const c = this.cache.get(clave);
+    if (c && c.exp > Date.now()) return c.v as T;
+    const v = await fn();
+    this.cache.set(clave, { v, exp: Date.now() + PERFIL_TTL_MS });
+    return v;
+  }
+
   private get niveles() { return this.fs.col('nivel_usuario'); }
 
   async getStats(uid: string) {
-    const perfil = await this.fs.col('Perfil_usuario').findOne({ _id: uid });
-    const docs = await this.niveles.find({ uid }).toArray();
+    const [perfil, docs] = await Promise.all([
+      this.fs.col('Perfil_usuario').findOne({ _id: uid }),
+      this.niveles.find({ uid }).toArray(),
+    ]);
 
     let total_aciertos = 0;
     let total_errores = 0;
@@ -58,6 +74,10 @@ export class ProfileService {
   }
 
   async leaderboard(topN = 50, sortBy: 'aciertos' | 'uso' = 'aciertos', tema?: string): Promise<LeaderboardEntry[]> {
+    return this.enCache(`ranking:${topN}:${sortBy}:${tema ?? ''}`, () => this.calcularLeaderboard(topN, sortBy, tema));
+  }
+
+  private async calcularLeaderboard(topN: number, sortBy: 'aciertos' | 'uso', tema?: string): Promise<LeaderboardEntry[]> {
     const docs = await this.niveles.find(tema ? { tema } : {}).toArray();
     const map = new Map<string, { aciertos: number; errores: number }>();
     for (const d of docs as any[]) {
@@ -96,6 +116,10 @@ export class ProfileService {
   }
 
   async top5Temas(): Promise<string[]> {
+    return this.enCache('top5', () => this.calcularTop5Temas());
+  }
+
+  private async calcularTop5Temas(): Promise<string[]> {
     const docs = await this.niveles.find({}).toArray();
     const counter = new Map<string, number>();
     for (const d of docs as any[]) {
