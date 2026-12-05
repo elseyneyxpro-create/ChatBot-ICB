@@ -21,6 +21,8 @@ const pct = (a: number, total: number) => (total > 0 ? Math.round((a / total) * 
  */
 /** Cuánto se guarda en memoria el ranking y los temas top. */
 export const PERFIL_TTL_MS = 60_000;
+/** Máximo de combinaciones guardadas a la vez. */
+export const PERFIL_CACHE_MAX = 100;
 
 @Injectable()
 export class ProfileService {
@@ -33,6 +35,12 @@ export class ProfileService {
     const c = this.cache.get(clave);
     if (c && c.exp > Date.now()) return c.v as T;
     const v = await fn();
+    // Tope de entradas (el tema viene en la URL y podría ser cualquier texto)
+    if (this.cache.size >= PERFIL_CACHE_MAX) {
+      const ahora = Date.now();
+      for (const [k, e] of this.cache) if (e.exp <= ahora) this.cache.delete(k);
+      if (this.cache.size >= PERFIL_CACHE_MAX) this.cache.clear();
+    }
     this.cache.set(clave, { v, exp: Date.now() + PERFIL_TTL_MS });
     return v;
   }

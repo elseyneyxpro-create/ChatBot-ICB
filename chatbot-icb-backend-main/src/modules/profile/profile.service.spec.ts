@@ -32,6 +32,11 @@ describe('ProfileService: lecturas en paralelo y ranking en caché', () => {
     expect(grupo).toHaveBeenCalledTimes(3);
   });
 
+  it('el caché no crece sin límite con temas inventados', async () => {
+    for (let i = 0; i < 250; i++) await svc.leaderboard(50, 'aciertos', `tema-falso-${i}`);
+    expect((svc as any).cache.size).toBeLessThanOrEqual(100);
+  });
+
   it('los temas top también quedan un minuto', async () => {
     const grupo = jest.spyOn(mem, 'listGroup');
     expect(await svc.top5Temas()).toEqual(['Derivadas', 'Límites']);

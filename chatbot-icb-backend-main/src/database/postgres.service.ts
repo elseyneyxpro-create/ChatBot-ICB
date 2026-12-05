@@ -14,13 +14,17 @@ export class PostgresService implements OnModuleDestroy {
   private readonly latido: NodeJS.Timeout;
 
   constructor(private readonly cfg: ConfigService) {
-    // Abrir una conexión nueva a Supabase cuesta ~1 s desde GCP: se mantienen abiertas (sin cierre por
-    // inactividad, con keepAlive) y un "select 1" cada 4 min evita que el pooler las corte.
+    // Abrir una conexión nueva a Supabase cuesta ~1 s desde GCP: se mantienen abiertas 10 min sin uso,
+    // con keepAlive de TCP desde los 30 s (para detectar conexiones cortadas) y un "select 1" cada 4 min.
+    // Los límites de tiempo evitan que una conexión cortada en silencio deje una petición colgada.
     this.pool = new Pool({
       connectionString: this.cfg.getOrThrow<string>('DATABASE_URL'),
       max: 10,
       keepAlive: true,
-      idleTimeoutMillis: 0,
+      keepAliveInitialDelayMillis: 30_000,
+      idleTimeoutMillis: 600_000,
+      connectionTimeoutMillis: 10_000,
+      query_timeout: 20_000,
     });
     this.pool.on('error', (err) => this.logger.error(`Error en pool de Postgres: ${err.message}`));
     this.latido = setInterval(() => this.pool.query('select 1').catch(() => undefined), 240_000);
