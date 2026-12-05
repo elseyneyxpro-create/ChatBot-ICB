@@ -19,8 +19,9 @@ La causa es la cantidad de consultas encadenadas por petición (en local no se n
 3. Modo dev (Firestore `niv_dev`) guardado 60 s por usuario; `cambiarDevDesbloqueo` lo actualiza.
 4. Mapa, mundo y nodo: consultas independientes en paralelo; `nodoInfo` ya no recalcula el mapa completo.
 5. Fase: consultas en paralelo; preguntas leídas una vez y reutilizadas; limpieza de fases viejas en segundo plano.
-6. Responder: se inserta el intento y luego se reserva la respuesta en una sola transacción con `intento_id`;
-   si la reserva choca (doble clic), se borra el intento recién insertado y se responde 409.
+6. Responder: se mantiene el orden actual (primero se reserva la respuesta con `version` en una transacción, después se
+   registra el intento); la escritura de `intento_id` va directa, sin transacción. Así un doble clic nunca deja intentos
+   de más (decidido con Rodrigo al revisar seguridad).
 7. Firestore: `insertOne` con `create` (sin transacción); `updateOne` por `_id` con solo `$set`/`$inc` y sin upsert va directo.
 8. Perfil: sus lecturas en paralelo; ranking y temas top guardados 60 s.
 
