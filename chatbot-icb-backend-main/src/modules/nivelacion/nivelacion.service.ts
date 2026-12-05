@@ -4,7 +4,7 @@ import {
 import { PostgresService } from '../../database/postgres.service';
 import { FirestoreService } from '../../database/firestore.service';
 import { AiService } from '../ai/ai.service';
-import { AccesoService } from './acceso.service';
+import { ACCESO_TTL_MS, AccesoService } from './acceso.service';
 import { NIVELES, Nivel } from './nivelacion.dto';
 
 
@@ -129,33 +129,44 @@ export class NivelacionService {
   // Se guarda en Mongo (niv_dev) por cuenta; solo lo puede cambiar el rol dev (DevGuard).
   private get dev() { return this.fs.col('niv_dev'); }
 
+  /** Modo dev guardado ACCESO_TTL_MS por usuario (cada lectura en Firestore cuesta ~220 ms desde GCP). */
+  private readonly devCache = new Map<string, { v: boolean; exp: number }>();
+
   async devDesbloqueo(uid: string): Promise<boolean> {
-    return (await this.dev.findOne({ _id: uid as any }))?.desbloquear === true;
+    const c = this.devCache.get(uid);
+    if (c && c.exp > Date.now()) return c.v;
+    const v = (await this.dev.findOne({ _id: uid as any }))?.desbloquear === true;
+    this.devCache.set(uid, { v, exp: Date.now() + ACCESO_TTL_MS });
+    return v;
   }
 
   async cambiarDevDesbloqueo(uid: string, desbloquear: boolean) {
     await this.dev.updateOne({ _id: uid as any }, { $set: { desbloquear, updated_at: new Date() } }, { upsert: true });
+    this.devCache.set(uid, { v: desbloquear, exp: Date.now() + ACCESO_TTL_MS });
     this.logger.log(`Modo dev ${desbloquear ? 'ON' : 'OFF'} para ${uid}`);
     return { desbloquear };
   }
 
   // ── Mapa ─────────────────────────────────────────────────────────────────
 
-  async estado(u: Usuario) {
-    const [e, dev] = await Promise.all([this.estudiante(u), this.devDesbloqueo(u.uid)]);
-    const mundos = await this.pg.query(
-      `SELECT m.id, m.orden, m.titulo, m.descripcion, m.icono,
-              count(n.id)::int AS total_nodos,
-              count(pn.nodo_id) FILTER (WHERE pn.fases >= $2)::int AS nodos_completados,
-              COALESCE(max(pt.fase), 0)::int AS fase_test
-         FROM niv_banco.mundo m
-         LEFT JOIN niv_banco.nodo n ON n.mundo_id = m.id
-         LEFT JOIN niv_progreso.progreso_nodo pn ON pn.nodo_id = n.id AND pn.uid = $1
-         LEFT JOIN niv_progreso.progreso_test pt ON pt.mundo_id = m.id AND pt.uid = $1
-        WHERE m.activo
-        GROUP BY m.id ORDER BY m.orden`,
-      [u.uid, REGLAS.FASES_POR_NODO],
-    );
+  /** Mundos con su avance y si están desbloqueados (consulta de mundos y modo dev en paralelo). */
+  private async mundosDelAlumno(uid: string) {
+    const [mundos, dev] = await Promise.all([
+      this.pg.query(
+        `SELECT m.id, m.orden, m.titulo, m.descripcion, m.icono,
+                count(n.id)::int AS total_nodos,
+                count(pn.nodo_id) FILTER (WHERE pn.fases >= $2)::int AS nodos_completados,
+                COALESCE(max(pt.fase), 0)::int AS fase_test
+           FROM niv_banco.mundo m
+           LEFT JOIN niv_banco.nodo n ON n.mundo_id = m.id
+           LEFT JOIN niv_progreso.progreso_nodo pn ON pn.nodo_id = n.id AND pn.uid = $1
+           LEFT JOIN niv_progreso.progreso_test pt ON pt.mundo_id = m.id AND pt.uid = $1
+          WHERE m.activo
+          GROUP BY m.id ORDER BY m.orden`,
+        [uid, REGLAS.FASES_POR_NODO],
+      ),
+      this.devDesbloqueo(uid),
+    ]);
     // Un mundo se desbloquea cuando todos los anteriores están completados (test fase 2)
     let anterioresCompletos = true;
     const lista = mundos.map((m: any) => {
@@ -164,7 +175,14 @@ export class NivelacionService {
       anterioresCompletos = anterioresCompletos && completado;
       return r;
     });
-    const analisis = await this.ultimoAnalisis(u.uid);
+    return { lista, dev };
+  }
+
+  async estado(u: Usuario) {
+    // Todo en paralelo: desde GCP cada consulta es un viaje de ~170-220 ms
+    const [e, { lista, dev }, analisis, chatbotHabilitado] = await Promise.all([
+      this.estudiante(u), this.mundosDelAlumno(u.uid), this.ultimoAnalisis(u.uid), this.acceso.chatbotHabilitado(u.email),
+    ]);
     return {
       estudiante: {
         nivel: e.nivel,
@@ -172,7 +190,7 @@ export class NivelacionService {
         nivel_xp: Math.floor(e.xp / REGLAS.XP_POR_NIVEL) + 1,
         xp_en_nivel: e.xp % REGLAS.XP_POR_NIVEL,
         xp_por_nivel: REGLAS.XP_POR_NIVEL,
-        chatbot_habilitado: await this.acceso.chatbotHabilitado(u.email),
+        chatbot_habilitado: chatbotHabilitado,
         nivelacion_completa: lista.length > 0 && lista.every((m) => m.completado),
         // Modo dev activo: todo desbloqueado (el front muestra un aviso)
         dev_desbloqueo: dev,
@@ -182,24 +200,15 @@ export class NivelacionService {
     };
   }
 
-  private async mundoDesbloqueado(u: Usuario, mundoId: number) {
-    const { mundos } = await this.estado(u);
-    const m = mundos.find((x: any) => x.id === mundoId);
+  private desbloqueado(lista: any[], mundoId: number) {
+    const m = lista.find((x: any) => x.id === mundoId);
     if (!m) throw new NotFoundException('Mundo no encontrado.');
     if (!m.desbloqueado) throw new ForbiddenException('Este mundo todavía está bloqueado.');
     return m;
   }
 
-  async mundo(u: Usuario, mundoId: number) {
-    const m = await this.mundoDesbloqueado(u, mundoId);
-    const dev = await this.devDesbloqueo(u.uid);
-    const nodos = await this.pg.query(
-      `SELECT n.id, n.orden, n.titulo, n.descripcion, COALESCE(pn.fases, 0)::int AS fases
-         FROM niv_banco.nodo n
-         LEFT JOIN niv_progreso.progreso_nodo pn ON pn.nodo_id = n.id AND pn.uid = $2
-        WHERE n.mundo_id = $1 ORDER BY n.orden`,
-      [mundoId, u.uid],
-    );
+  /** Arma la vista del mundo: estado de cada nodo y si el test está disponible. */
+  private armarMundo(m: any, nodos: any[], dev: boolean) {
     // Nodo actual = el primero no completado; los siguientes quedan bloqueados
     const idxActual = nodos.findIndex((n: any) => n.fases < REGLAS.FASES_POR_NODO);
     // En modo dev todos los nodos sin completar quedan abiertos
@@ -215,13 +224,38 @@ export class NivelacionService {
     };
   }
 
+  async mundo(u: Usuario, mundoId: number) {
+    const [{ lista, dev }, nodos] = await Promise.all([
+      this.mundosDelAlumno(u.uid),
+      this.pg.query(
+        `SELECT n.id, n.orden, n.titulo, n.descripcion, COALESCE(pn.fases, 0)::int AS fases
+           FROM niv_banco.nodo n
+           LEFT JOIN niv_progreso.progreso_nodo pn ON pn.nodo_id = n.id AND pn.uid = $2
+          WHERE n.mundo_id = $1 ORDER BY n.orden`,
+        [mundoId, u.uid],
+      ),
+    ]);
+    return this.armarMundo(this.desbloqueado(lista, mundoId), nodos, dev);
+  }
+
   /** Nodo con su estado para el alumno; lanza 403 si no está en `permitir`. Lo usa también el tutor. */
   async nodoInfo(u: Usuario, nodoId: number, permitir: ('actual' | 'completado')[]) {
-    const n = await this.pg.queryOne<{ id: number; mundo_id: number; titulo: string; descripcion: string | null; guia: string | null }>(
-      'SELECT id, mundo_id, titulo, descripcion, guia FROM niv_banco.nodo WHERE id = $1', [nodoId],
-    );
+    // Los nodos del mundo de ese nodo (con guía) y los mundos del alumno, en una sola ronda
+    const [{ lista, dev }, filas] = await Promise.all([
+      this.mundosDelAlumno(u.uid),
+      this.pg.query<{ id: number; orden: number; titulo: string; descripcion: string | null; guia: string | null; mundo_id: number; fases: number }>(
+        `SELECT n.id, n.orden, n.titulo, n.descripcion, n.guia, n.mundo_id, COALESCE(pn.fases, 0)::int AS fases
+           FROM niv_banco.nodo n
+           LEFT JOIN niv_progreso.progreso_nodo pn ON pn.nodo_id = n.id AND pn.uid = $2
+          WHERE n.mundo_id = (SELECT mundo_id FROM niv_banco.nodo WHERE id = $1)
+          ORDER BY n.orden`,
+        [nodoId, u.uid],
+      ),
+    ]);
+    const n = filas.find((x) => x.id === nodoId);
     if (!n) throw new NotFoundException('Nodo no encontrado.');
-    const { nodos, mundo } = await this.mundo(u, n.mundo_id);
+    const nodosVista = filas.map(({ guia, mundo_id, ...resto }) => resto);
+    const { nodos, mundo } = this.armarMundo(this.desbloqueado(lista, n.mundo_id), nodosVista, dev);
     const nodo = nodos.find((x: any) => x.id === nodoId);
     if (!permitir.includes(nodo.estado)) throw new ForbiddenException('Este nodo todavía está bloqueado.');
     return { ...nodo, mundo_id: n.mundo_id, mundo_titulo: mundo.titulo, descripcion: n.descripcion, guia: n.guia };
@@ -308,10 +342,13 @@ export class NivelacionService {
   }
 
   /** Lo que ve el alumno de la pasada: la pregunta actual y cuánto le falta. */
-  private async vistaFase(s: SesionFase, nodo: { id: number; titulo: string; mundo_id: number; mundo_titulo: string }) {
+  private async vistaFase(
+    s: SesionFase, nodo: { id: number; titulo: string; mundo_id: number; mundo_titulo: string }, bancoSesion?: Map<number, PreguntaBanco>,
+  ) {
     const actualId = s.cola[0];
     const ps = s.preguntas.find((p) => p.id === actualId);
-    const banco = actualId ? (await this.preguntasPorId([actualId])).get(actualId) : undefined;
+    const banco = !actualId ? undefined
+      : bancoSesion?.get(actualId) ?? (await this.preguntasPorId([actualId])).get(actualId);
     return {
       sesion_id: s._id,
       nodo: { id: nodo.id, titulo: nodo.titulo, mundo_id: nodo.mundo_id, mundo_titulo: nodo.mundo_titulo },
@@ -333,25 +370,29 @@ export class NivelacionService {
   }
 
   async preguntasFase(u: Usuario, nodoId: number) {
-    const nodo = await this.nodoInfo(u, nodoId, ['actual', 'completado']);
+    // En paralelo: permiso del nodo, pasada sin terminar (solo lectura) y nivel del alumno
+    const [nodo, previa, est] = await Promise.all([
+      this.nodoInfo(u, nodoId, ['actual', 'completado']),
+      // ¿Hay una pasada sin terminar? Se retoma donde quedó (si sus preguntas siguen en el banco).
+      this.fases.find({
+        uid: u.uid, nodo_id: nodoId, terminada: false, updated_at: { $gt: new Date(Date.now() - RETOMAR_FASE_MS) },
+      }).sort({ updated_at: -1 }).limit(1).next() as Promise<SesionFase | null>,
+      this.estudiante(u),
+    ]);
     const repaso = nodo.estado === 'completado';
-
-    // ¿Hay una pasada sin terminar? Se retoma donde quedó (si sus preguntas siguen en el banco).
-    const previa = await this.fases.find({
-      uid: u.uid, nodo_id: nodoId, terminada: false, updated_at: { $gt: new Date(Date.now() - RETOMAR_FASE_MS) },
-    }).sort({ updated_at: -1 }).limit(1).next() as SesionFase | null;
     if (previa && previa.repaso === repaso) {
       const vigentes = await this.preguntasPorId(previa.preguntas.map((p) => p.id));
-      if (previa.preguntas.every((p) => vigentes.has(p.id))) return this.vistaFase(previa, nodo);
+      if (previa.preguntas.every((p) => vigentes.has(p.id))) return this.vistaFase(previa, nodo, vigentes);
     }
 
-    const nivel = await this.nivelRequerido(u);
+    const nivel = est.nivel;
     const pool = await this.poolNodo(nodo.mundo_id, nodoId, nivel);
     if (!pool.length) throw new NotFoundException('Todavía no hay preguntas cargadas para este nodo y nivel.');
     const elegidas = pool.slice(0, REGLAS.PREGUNTAS_POR_FASE);
 
-    // Limpieza de pasadas viejas de este alumno (abandonadas hace más de una semana)
-    await this.fases.deleteMany({ uid: u.uid, updated_at: { $lt: new Date(Date.now() - 7 * 24 * 3600 * 1000) } });
+    // Limpieza de pasadas viejas de este alumno (abandonadas hace más de una semana), en segundo plano
+    this.fases.deleteMany({ uid: u.uid, updated_at: { $lt: new Date(Date.now() - 7 * 24 * 3600 * 1000) } })
+      .catch((e) => this.logger.warn(`No se pudieron limpiar fases viejas de ${u.uid}: ${e?.message ?? e}`));
     const s: SesionFase = {
       _id: this.fs.newId(), uid: u.uid, nodo_id: nodoId, mundo_id: nodo.mundo_id, repaso,
       fase: Math.min(nodo.fases + 1, REGLAS.FASES_POR_NODO),
@@ -363,19 +404,23 @@ export class NivelacionService {
       terminada: false, version: 0, created_at: new Date(), updated_at: new Date(),
     };
     await this.fases.insertOne(s);
-    return this.vistaFase(s, nodo);
+    return this.vistaFase(s, nodo, new Map(elegidas.map((p) => [p.id, p])));
   }
 
   async responderFase(u: Usuario, nodoId: number, dto: { sesion_id: string; pregunta_id: number; respuesta: string }) {
-    const nodo = await this.nodoInfo(u, nodoId, ['actual', 'completado']);
-    const s = await this.fases.findOne({ _id: dto.sesion_id, uid: u.uid, nodo_id: nodoId }) as SesionFase | null;
+    // En paralelo: permiso del nodo, la pasada y la pregunta que se responde (solo lecturas)
+    const [nodo, s, actual] = await Promise.all([
+      this.nodoInfo(u, nodoId, ['actual', 'completado']),
+      this.fases.findOne({ _id: dto.sesion_id, uid: u.uid, nodo_id: nodoId }) as Promise<SesionFase | null>,
+      this.preguntasPorId([dto.pregunta_id]),
+    ]);
     if (!s) throw new NotFoundException('Esta fase ya no está disponible. Vuelve a empezarla desde el mapa.');
     if (s.terminada) return { ...s.resultado, terminada: true };
     if (s.cola[0] !== dto.pregunta_id) {
       throw new ConflictException('Esa pregunta ya fue respondida. Recarga la fase para seguir.');
     }
     const ps = s.preguntas.find((p) => p.id === dto.pregunta_id)!;
-    const banco = (await this.preguntasPorId([ps.id])).get(ps.id);
+    const banco = actual.get(ps.id);
     if (!banco) throw new NotFoundException('Esta pregunta ya no está en el banco. Vuelve a empezar la fase.');
     if (!ps.alternativas.includes(dto.respuesta)) throw new BadRequestException('Alternativa no válida.');
 
@@ -389,11 +434,15 @@ export class NivelacionService {
     else ps.estado = 'no_lograda';
     s.terminada = s.cola.length === 0;
 
-    // Primero se "reserva" la respuesta (version) para que un doble clic no la registre dos veces
-    const r = await this.fases.updateOne(
-      { _id: s._id, version: s.version },
-      { $set: { preguntas: s.preguntas, cola: s.cola, terminada: s.terminada, updated_at: new Date() }, $inc: { version: 1 } },
-    );
+    // Primero se "reserva" la respuesta (version) para que un doble clic no la registre dos veces.
+    // Mientras tanto se leen las demás preguntas de la pasada (para la siguiente y el resultado).
+    const [r, bancoSesion] = await Promise.all([
+      this.fases.updateOne(
+        { _id: s._id, version: s.version },
+        { $set: { preguntas: s.preguntas, cola: s.cola, terminada: s.terminada, updated_at: new Date() }, $inc: { version: 1 } },
+      ),
+      this.preguntasPorId(s.preguntas.map((p) => p.id)),
+    ]);
     if (!r.matchedCount) throw new ConflictException('Esa pregunta ya fue respondida. Recarga la fase para seguir.');
     s.version += 1;
 
@@ -419,16 +468,15 @@ export class NivelacionService {
       no_lograda: ps.estado === 'no_lograda',
       progreso: this.progresoFase(s),
     };
-    if (!s.terminada) return { ...base, terminada: false, siguiente: (await this.vistaFase(s, nodo)).pregunta };
+    if (!s.terminada) return { ...base, terminada: false, siguiente: (await this.vistaFase(s, nodo, bancoSesion)).pregunta };
 
-    const resultado = await this.cerrarFase(u, s, nodo);
+    const resultado = await this.cerrarFase(u, s, nodo, bancoSesion);
     await this.fases.updateOne({ _id: s._id }, { $set: { resultado } });
     return { ...base, ...resultado, terminada: true, siguiente: null };
   }
 
   /** Puntaje con el primer intento, avance del nodo, XP y el detalle para la pantalla de resultado. */
-  private async cerrarFase(u: Usuario, s: SesionFase, nodo: { fases: number; estado: string }) {
-    const banco = await this.preguntasPorId(s.preguntas.map((p) => p.id));
+  private async cerrarFase(u: Usuario, s: SesionFase, nodo: { fases: number; estado: string }, banco: Map<number, PreguntaBanco>) {
     const correctas = s.preguntas.filter((p) => p.primer_correcto).length;
     const puntaje = Math.round((correctas / s.preguntas.length) * 100);
     const aprobado = puntaje >= REGLAS.PUNTAJE_APROBAR;
@@ -438,12 +486,14 @@ export class NivelacionService {
     if (aprobado && !repaso) {
       fases = Math.min(nodo.fases + 1, REGLAS.FASES_POR_NODO);
       xp = REGLAS.XP_FASE;
-      await this.pg.query(
-        `INSERT INTO niv_progreso.progreso_nodo (uid, nodo_id, fases) VALUES ($1, $2, $3)
-         ON CONFLICT (uid, nodo_id) DO UPDATE SET fases = GREATEST(niv_progreso.progreso_nodo.fases, EXCLUDED.fases), updated_at = now()`,
-        [u.uid, s.nodo_id, fases],
-      );
-      await this.sumarXp(u.uid, xp);
+      await Promise.all([
+        this.pg.query(
+          `INSERT INTO niv_progreso.progreso_nodo (uid, nodo_id, fases) VALUES ($1, $2, $3)
+           ON CONFLICT (uid, nodo_id) DO UPDATE SET fases = GREATEST(niv_progreso.progreso_nodo.fases, EXCLUDED.fases), updated_at = now()`,
+          [u.uid, s.nodo_id, fases],
+        ),
+        this.sumarXp(u.uid, xp),
+      ]);
     }
     this.pedirAnalisis(u.uid);
     const resultados = s.preguntas.map((p) => {
@@ -475,16 +525,14 @@ export class NivelacionService {
   }
 
   async preguntasTest(u: Usuario, mundoId: number) {
-    const nivel = await this.nivelRequerido(u);
-    const info = await this.testInfo(u, mundoId);
+    const [nivel, info] = await Promise.all([this.nivelRequerido(u), this.testInfo(u, mundoId)]);
     const pool = await this.poolTest(mundoId, info.faseActual, nivel);
     if (!pool.length) throw new NotFoundException('Todavía no hay preguntas de test para este mundo.');
     return { mundo: info.mundo, fase: info.faseActual, preguntas: pool.map(publica) };
   }
 
   async responderTest(u: Usuario, mundoId: number, respuestas: { pregunta_id: number; respuesta: string }[]) {
-    await this.nivelRequerido(u);
-    const info = await this.testInfo(u, mundoId);
+    const [, info] = await Promise.all([this.nivelRequerido(u), this.testInfo(u, mundoId)]);
     // Valida contra todas las preguntas de test del mundo para esta fase (el pool se sortea al pedirlas)
     const validas = await this.pg.query<PreguntaBanco>(
       `SELECT id, mundo_id, nodo_id, dificultad, enunciado, alternativas, correcta, explicacion
@@ -530,8 +578,7 @@ export class NivelacionService {
   private get generadas() { return this.fs.col('niv_generadas'); }
 
   async generarPregunta(u: Usuario, nodoId: number) {
-    const nivel = await this.nivelRequerido(u);
-    const nodo = await this.nodoInfo(u, nodoId, ['actual', 'completado']);
+    const [nivel, nodo] = await Promise.all([this.nivelRequerido(u), this.nodoInfo(u, nodoId, ['actual', 'completado'])]);
     const ejemplos = (await this.poolNodo(nodo.mundo_id, nodoId, nivel)).slice(0, 3)
       .map((p) => ({ enunciado: p.enunciado, alternativas: p.alternativas, correcta: p.correcta }));
 

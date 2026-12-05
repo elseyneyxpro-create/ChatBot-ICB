@@ -53,7 +53,13 @@ export class MemoryDriver implements FsDriver {
 
   async getMany(paths: string[]) { return Promise.all(paths.map((p) => this.get(p))); }
 
-  tx<R>(fn: (t: FsDriver) => Promise<R>) { return fn(this); }
+  // Las transacciones de Firestore se aíslan entre sí; aquí se ejecutan de a una (en fila).
+  private fila: Promise<unknown> = Promise.resolve();
+  tx<R>(fn: (t: FsDriver) => Promise<R>): Promise<R> {
+    const r = this.fila.then(() => fn(this));
+    this.fila = r.catch(() => undefined);
+    return r;
+  }
 
   // ── Solo para pruebas ──
   datos(path: string) { return this.docs.get(path); }
